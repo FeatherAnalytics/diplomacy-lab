@@ -16,6 +16,7 @@ The source is the [DipNet dataset](https://github.com/diplomacy/research) (Paque
 
 - **Scope** — standard map, quality tiers 1–3 (a turn resolved in 1904 or later), a solo or a detectable draw vote, standard build rules, ended by 1930.
 - **Sources with detectable draws** — no press, private messages and public press; 37,202 games. The press-without-messages file is excluded from outcome comparisons because its draws are almost never detectable.
+- **Dates** — the source files are from July 2019. The snapshot date in the site footer (September 2026) is when this project processed them, not when the games were played.
 - **Quality tiers** — Tier 1 has no detected terminal dropout. The [data dictionary](data/DICTIONARY.md) has every field, filter and inference rule.
 
 The DipNet dataset doesn't state a license. This repository publishes code, aggregated reports and a compact per-game export (openings and final supply-center counts) for research use. It doesn't republish the raw game records; `make fetch` downloads them from the original source.
