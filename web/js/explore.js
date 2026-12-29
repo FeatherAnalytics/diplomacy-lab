@@ -1,6 +1,6 @@
 // Exact-match queries over full 1901, one turn at a time. No smoothing or similarity: a game
 // matches only if every selected country's recorded orders are identical for each selected turn.
-import { DRAW, SOLO, SURVIVED, cohort, yearTurn } from "./dataset.js";
+import { DRAW, SOLO, SURVIVED, cohort, orderKey, yearTurn } from "./dataset.js";
 import { estimateModel, estimatedScore, modelInfo } from "./estimates.js";
 
 const HORIZON = "year1901";
@@ -13,12 +13,21 @@ function constraints(dataset, state) {
   }));
 }
 
-function turnIndex(dataset, power, phase, id) {
+function findTurn(dataset, power, phase, id) {
   const entry = dataset.turnById.get(id);
-  if (!entry || dataset.powers[entry.p] !== power || dataset.phases[entry.phase] !== phase) {
-    throw new Error("A turn does not belong to its selected country and phase.");
-  }
+  return entry && dataset.powers[entry.p] === power && dataset.phases[entry.phase] === phase ? entry : null;
+}
+
+function turnIndex(dataset, power, phase, id) {
+  const entry = findTurn(dataset, power, phase, id);
+  if (!entry) throw new Error("A turn does not belong to its selected country and phase.");
   return [entry.phase, entry.index];
+}
+
+export function knownSelections(dataset, selections) {
+  return Object.fromEntries(Object.entries(selections)
+    .map(([power, turns]) => [power, Object.fromEntries(Object.entries(turns).filter(([phase, id]) => findTurn(dataset, power, phase, id)))])
+    .filter(([, turns]) => Object.keys(turns).length));
 }
 
 function matches(dataset, g, rules) {
@@ -56,8 +65,9 @@ function estimateStatus(dataset, state, others, p) {
   if (!state.show_estimates) return "off";
   if (state.press_level !== "all") return "unsupported_press";
   if (others.some((rule) => rule.p !== p)) return "other_countries";
-  const ownTurns = others.find((rule) => rule.p === p)?.turns.length ?? 0;
-  if (ownTurns !== dataset.phases.length - 1) return "incomplete_year";
+  const selected = state.phase_selections[state.browse_power] ?? {};
+  const settled = (phase) => phase === state.browse_phase || phase in selected || dataset.emptyPhases.includes(phase);
+  if (!dataset.phases.every(settled)) return "incomplete_year";
   return estimateModel(dataset, HORIZON, state.quality_group) ? "available" : "model_unavailable";
 }
 
@@ -82,7 +92,7 @@ function groupChoices(dataset, state, games, p) {
 
 function describe(dataset, state, p, group) {
   const turn = dataset.turns[p][dataset.phases.indexOf(state.browse_phase)][group.key];
-  return { id: turn.id, steps: [{ phase: state.browse_phase, orders: turn.orders }] };
+  return { id: turn.id, key: orderKey(turn.orders), steps: [{ phase: state.browse_phase, orders: turn.orders }] };
 }
 
 function compareBy(fields) {
@@ -95,7 +105,7 @@ function compareBy(fields) {
 }
 
 function sortChoices(state, choices, minGames) {
-  const fields = state.sort_by === "mean_score" ? [["mean", true], ["n", true], ["id", false]] : [["n", true], ["id", false]];
+  const fields = state.sort_by === "mean_score" ? [["mean", true], ["n", true], ["key", false]] : [["n", true], ["key", false]];
   if (state.sort_by === "mean_score" && !state.rank_sparse) {
     for (const choice of choices) choice.supported = choice.n >= minGames;
     fields.unshift(["supported", true]);
@@ -103,10 +113,16 @@ function sortChoices(state, choices, minGames) {
   return choices.sort(compareBy(fields));
 }
 
+function searchText(text) {
+  return text.toUpperCase().replace(/\s*[-–—−]\s*/g, "-").replace(/\s+/g, " ").trim();
+}
+
 function searchChoices(state, choices) {
-  const needle = state.search.trim().toUpperCase();
+  const needle = searchText(state.search);
   if (!needle) return choices;
-  return choices.filter((choice) => choice.steps.some((step) => step.orders.join("\n").toUpperCase().includes(needle)));
+  // Without a typed hyphen, "par bur" should still find "A PAR - BUR".
+  const comparable = (order) => needle.includes("-") ? searchText(order) : searchText(order).replaceAll("-", " ");
+  return choices.filter((choice) => choice.steps.some((step) => step.orders.some((order) => comparable(order).includes(needle))));
 }
 
 function choiceItem(dataset, state, choice, context) {
@@ -127,11 +143,13 @@ function choiceList(dataset, state, eligible, estimates) {
   // Game-weighted over every eligible game, before search or paging; includes the candidate itself.
   const baseline = population ? groups.reduce((total, group) => total + group.sum, 0) / population : null;
   const described = groups.map((group) => ({ ...group, mean: group.sum / group.n, ...describe(dataset, state, p, group) }));
-  const sorted = sortChoices(state, searchChoices(state, described), dataset.meta.min_games);
+  const sorted = sortChoices(state, searchChoices(state, described), dataset.minGames);
+  const lastPage = Math.floor(Math.max(0, sorted.length - 1) / state.limit) * state.limit;
+  const offset = Math.min(state.offset, lastPage);
   const context = { baseline, estimates, p };
   return {
-    items: sorted.slice(state.offset, state.offset + state.limit).map((choice) => choiceItem(dataset, state, choice, context)),
-    total: sorted.length, offset: state.offset, limit: state.limit, population_games: population, baseline_mean_sos: baseline,
+    items: sorted.slice(offset, offset + state.limit).map((choice) => choiceItem(dataset, state, choice, context)),
+    total: sorted.length, offset, limit: state.limit, population_games: population, baseline_mean_sos: baseline,
   };
 }
 
@@ -154,7 +172,7 @@ export function explore(dataset, state) {
   const status = estimateStatus(dataset, state, others, p);
   const eligible = games.filter((g) => matches(dataset, g, others));
   return {
-    build_id: dataset.meta.build_id, cohort_games: games.length, min_games: dataset.meta.min_games,
+    build_id: dataset.meta.build_id, cohort_games: games.length, min_games: dataset.minGames,
     result: summarize(dataset, games.filter((g) => matches(dataset, g, rules))),
     choices: choiceList(dataset, state, eligible, status === "available"),
     score_estimates: status === "available" ? { status, ...modelInfo(dataset, HORIZON, state.quality_group, p) } : { status },

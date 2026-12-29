@@ -1,5 +1,5 @@
-import { loadDataset } from "./dataset.js";
-import { explore } from "./explore.js";
+import { SPARSE_SHARE, loadDataset } from "./dataset.js";
+import { explore, knownSelections } from "./explore.js";
 import { ScenarioUrl } from "./scenario.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +29,7 @@ const phaseNames = { S1901M: "Spring 1901", S1901R: "Spring retreats", F1901M: "
 let dataset;
 let searchTimer;
 let invalidScenario = false;
+const sparseLimit = `less than ${100 * SPARSE_SHARE}% of games in the dataset`;
 
 function syncUrl(mode) {
   if (mode === "none") return;
@@ -75,7 +76,7 @@ function button(text, action, className) {
 
 function busy(value) {
   $("workspace").setAttribute("aria-busy", String(value));
-  $("activity").textContent = value ? "Updating exact matches." : $("error").hidden ? "Results updated." : "Unable to load results.";
+  $("activity").textContent = value ? "Updating exact matches." : $("error").hidden ? `${$("match-count").textContent} matching games.` : "Unable to load results.";
   if (value) {
     $("previous").disabled = true;
     $("next").disabled = true;
@@ -85,7 +86,7 @@ function busy(value) {
 function renderCountries() {
   $("countries").replaceChildren(...dataset.powers.map((country) => {
     const node = button(title(country), () => browse(country));
-    node.dataset.country = country;
+    node.dataset.focusKey = `country:${country}`;
     node.dataset.constrained = String(Boolean(state.phase_selections[country]));
     node.setAttribute("aria-pressed", String(state.browse_power === country));
     return node;
@@ -107,31 +108,77 @@ function removeSelection(item) {
     delete turns[item.phase];
     if (!Object.keys(turns).length) delete state.phase_selections[item.power];
   }
-  state.offset = 0;
+  const browsed = item.power === state.browse_power && item.phase === state.browse_phase;
+  if (!browsed) state.offset = 0;
   refresh();
 }
 
+// Rebuilding the buttons drops focus, so return it to the same control or the nearest one left.
+function keepFocus(render) {
+  const key = document.activeElement?.dataset.focusKey;
+  render();
+  if (!key) return;
+  const target = document.querySelector(`[data-focus-key="${key}"]`)
+    ?? document.querySelector(".remove-constraint") ?? document.querySelector("#countries [aria-pressed=true]");
+  target?.focus({ preventScroll: true });
+}
+
+function focusCountry() {
+  $("browse-title").scrollIntoView({ block: "nearest" });
+  document.querySelector("#countries [aria-pressed=true]").focus({ preventScroll: true });
+}
+
+function toggleSelectionPanel(open) {
+  $("selection-dock").classList.toggle("open", open);
+  $("selection-toggle").setAttribute("aria-expanded", String(open));
+}
+
+function editSelection(item) {
+  browse(item.power, item.phase);
+  if (!$("selection-dock").classList.contains("open")) return;
+  toggleSelectionPanel(false);
+  focusCountry();
+}
+
+function renderDock(data) {
+  const matches = data.result.n_matches;
+  const selected = data.selected.reduce((total, item) => total + item.steps.length, 0);
+  $("dock-count").textContent = `${number.format(matches)} ${selected ? (matches === 1 ? "match" : "matches") : "games"}`;
+  $("dock-count").classList.toggle("sparse", selected > 0 && matches < data.min_games);
+  $("dock-selected").textContent = `${selected} selected`;
+  $("dock-selected").hidden = !selected;
+  $("selection-toggle").disabled = !selected;
+  if (!selected) toggleSelectionPanel(false);
+}
+
 function renderSelections(selected) {
-  const chips = selected.flatMap((item) => item.steps.map((step) => ({ power: item.power, phase: step.phase, steps: [step] })));
+  const chips = selected.flatMap((item) => item.steps.map((step) => ({ power: item.power, ...step })));
   $("constraints").replaceChildren(...chips.map((item) => {
     const wrapper = element("div", undefined, "constraint");
     const label = `${title(item.power)} · ${phaseNames[item.phase]}`;
-    const edit = button(label, () => browse(item.power, item.phase));
-    edit.title = item.steps.map((step) => `${phaseNames[step.phase]}: ${step.orders.join(", ") || "No recorded orders"}`).join("; ");
+    const edit = button(label, () => editSelection(item));
+    edit.append(element("span", item.orders.join(", ") || "No recorded orders", "constraint-orders"));
+    edit.dataset.focusKey = `edit:${item.power}.${item.phase}`;
     const remove = button("×", () => removeSelection(item), "remove-constraint");
     remove.setAttribute("aria-label", `Remove ${label} selection`);
+    remove.dataset.focusKey = `remove:${item.power}.${item.phase}`;
     wrapper.append(edit, remove);
     return wrapper;
   }));
   $("selection-hint").hidden = selected.length > 0;
+  $("reset").hidden = !selected.length;
 }
 
 function renderTurns() {
-  $("turns").replaceChildren(...Object.entries(phaseNames).map(([phase, label]) => {
+  // An empty turn still shows when an older link browses or selects it.
+  const selected = state.phase_selections[state.browse_power] ?? {};
+  const shown = Object.entries(phaseNames).filter(([phase]) =>
+    !dataset.emptyPhases.includes(phase) || phase === state.browse_phase || phase in selected);
+  $("turns").replaceChildren(...shown.map(([phase, label]) => {
     const node = button(label, () => browse(state.browse_power, phase));
-    node.dataset.phase = phase;
+    node.dataset.focusKey = `turn:${phase}`;
     node.setAttribute("aria-pressed", String(phase === state.browse_phase));
-    node.dataset.constrained = String(Boolean(state.phase_selections[state.browse_power]?.[phase]));
+    node.dataset.constrained = String(phase in selected);
     return node;
   }));
 }
@@ -143,7 +190,7 @@ function renderEstimateContext(info = { status: "off" }) {
     off: "",
     unsupported_press: "Estimates require All press settings; individual press settings have not been tested.",
     other_countries: "Estimates use one country’s orders. Remove selections for other countries to see them.",
-    incomplete_year: "To estimate a complete 1901 history, select this country’s orders for the other four turns, including turns with no recorded orders.",
+    incomplete_year: "To estimate a complete 1901 history, select this country’s orders for every other turn shown, including turns with no recorded orders.",
     model_unavailable: "Estimated scores are unavailable for this data snapshot. Historical results are still available.",
   };
   node.textContent = info.status === "available"
@@ -196,8 +243,7 @@ function estimateBlock(estimate) {
 
 function countBlock(item, choices, minGames, selected) {
   const count = element("span", undefined, "opening-count");
-  count.append(element("strong", percentage(item.n_games, choices.population_games)), element("span", "of eligible games"));
-  count.title = `${number.format(item.n_games)} of ${number.format(choices.population_games)} eligible games`;
+  count.append(element("strong", percentage(item.n_games, choices.population_games)), element("span", `${number.format(item.n_games)} ${item.n_games === 1 ? "game" : "games"}`));
   count.append(scoreBlock(item, choices.baseline_mean_sos));
   if (item.estimated_score) count.append(estimateBlock(item.estimated_score));
   if (item.n_games < minGames) count.append(element("span", item.n_games === 1 ? "One historical game" : "Sparse sample", "sample-label"));
@@ -220,15 +266,18 @@ function outcomeBlock(item) {
 }
 
 function choiceCard(item, choices, minGames) {
+  const selected = state.phase_selections[state.browse_power]?.[state.browse_phase] === item.phase_id;
   const node = button(undefined, () => {
     if ($("workspace").getAttribute("aria-busy") === "true") return;
+    if (selected) {
+      removeSelection({ power: state.browse_power, phase: state.browse_phase });
+      return;
+    }
     state.phase_selections[state.browse_power] = { ...state.phase_selections[state.browse_power], [state.browse_phase]: item.phase_id };
-    state.offset = 0;
     refresh();
   }, "opening");
-  const selected = state.phase_selections[state.browse_power]?.[state.browse_phase] === item.phase_id;
   node.setAttribute("aria-pressed", String(selected));
-  node.dataset.phaseId = item.phase_id;
+  node.dataset.focusKey = `choice:${item.phase_id}`;
   node.append(choiceHistory(item), countBlock(item, choices, minGames, selected), outcomeBlock(item));
   return node;
 }
@@ -236,15 +285,11 @@ function choiceCard(item, choices, minGames) {
 function renderChoices(choices, minGames) {
   $("browse-title").textContent = `${title(state.browse_power)} · ${phaseNames[state.browse_phase]}`;
   $("choice-count").textContent = `${number.format(choices.total)} variations`;
-  $("choice-context").textContent = `Eligible games match your filters and all other selected countries and turns. Choosing orders replaces only ${title(state.browse_power)}’s ${phaseNames[state.browse_phase]} selection.`;
   $("sparse-sort").hidden = state.sort_by !== "mean_score";
-  const order = state.sort_by !== "mean_score" ? "Most frequent first. " : state.rank_sparse
-    ? "Highest mean score first, including sparse samples. " : "Highest mean score first within each group: larger samples, then sparse samples. ";
-  $("score-context").textContent = `${order}Sparse = fewer than ${number.format(minGames)} games.`;
-  $("baseline-context").textContent = choices.baseline_mean_sos === null
-    ? "No eligible games for a score baseline."
-    : `${title(state.browse_power)} baseline mean: ${choices.baseline_mean_sos.toFixed(3)} (0–1). Score differences describe past results, not predicted gains.`;
-  $("baseline-context").title = `Game-weighted mean across all ${number.format(choices.population_games)} eligible games, including each choice and its alternatives. Search, sort and pagination do not change the baseline.`;
+  const order = state.sort_by !== "mean_score" ? "Most frequent first." : state.rank_sparse
+    ? "Highest mean score first, including sparse samples." : "Highest mean score first, sparse samples last.";
+  $("choice-context").textContent = choices.baseline_mean_sos === null ? "No eligible games."
+    : `${number.format(choices.population_games)} eligible games. ${title(state.browse_power)} baseline score ${choices.baseline_mean_sos.toFixed(3)}. ${order}`;
   $("choices").replaceChildren(...choices.items.map((item) => choiceCard(item, choices, minGames)));
   $("choices-empty").hidden = choices.items.length > 0;
   $("previous").disabled = choices.offset === 0;
@@ -301,7 +346,7 @@ function renderResults(data) {
     note = "Yes/No shows what happened in this game. Mean score is its final score, not a prediction.";
   } else if (result.n_matches < data.min_games) {
     evidence = "Sparse sample";
-    note = `Fewer than ${number.format(data.min_games)} matching games. A few games can strongly affect these percentages and scores.`;
+    note = `These matches are ${sparseLimit}. A few games can strongly affect these percentages and scores.`;
   }
   $("evidence").textContent = evidence;
   $("evidence").classList.toggle("sparse", constrained && result.n_matches < data.min_games);
@@ -324,7 +369,8 @@ function renderResults(data) {
   $("outcomes").querySelector("tbody").replaceChildren(...rows);
 }
 
-function showError(error) {
+function showError(error, retryable = false) {
+  $("retry").hidden = !retryable;
   $("error-message").textContent = error.message || "Could not load results. Reload the page to try again.";
   $("error").hidden = false;
   $("choices").replaceChildren();
@@ -333,8 +379,8 @@ function showError(error) {
   $("match-count").dataset.count = "";
   $("cohort-count").textContent = "";
   $("choice-count").textContent = "";
-  $("baseline-context").textContent = "";
-  $("baseline-context").title = "";
+  $("choice-context").textContent = "";
+  $("dock-count").textContent = "—";
   renderEstimateContext();
   $("page-range").textContent = "";
   $("evidence").textContent = "Unavailable";
@@ -350,20 +396,29 @@ function refresh(historyMode = "push") {
     return;
   }
   $("error").hidden = true;
-  renderCountries();
-  renderTurns();
-  try {
-    syncUrl(historyMode);
-    const data = explore(dataset, state);
-    renderSelections(data.selected);
-    renderEstimateContext(data.score_estimates);
-    renderChoices(data.choices, data.min_games);
-    renderResults(data);
-  } catch (error) {
-    showError(error);
-  } finally {
-    busy(false);
-  }
+  keepFocus(() => {
+    renderCountries();
+    renderTurns();
+    try {
+      syncUrl(historyMode);
+      const data = explore(dataset, state);
+      if (data.choices.offset !== state.offset) {
+        state.offset = data.choices.offset;
+        syncUrl("replace");
+      }
+      renderSelections(data.selected);
+      renderDock(data);
+      renderEstimateContext(data.score_estimates);
+      renderChoices(data.choices, data.min_games);
+      renderResults(data);
+    } catch (error) {
+      showError(error);
+      // Dropping only the unknown turns lets the controls work again.
+      state.phase_selections = knownSelections(dataset, state.phase_selections);
+    } finally {
+      busy(false);
+    }
+  });
 }
 
 $("filters").addEventListener("submit", (event) => event.preventDefault());
@@ -393,6 +448,8 @@ function paginate(direction) {
   if ($("workspace").getAttribute("aria-busy") === "true") return;
   state.offset = Math.max(0, state.offset + direction * state.limit);
   refresh();
+  $("choices").scrollIntoView({ block: "start" });
+  $("choices").firstElementChild?.focus({ preventScroll: true });
 }
 $("previous").addEventListener("click", () => paginate(-1));
 $("next").addEventListener("click", () => paginate(1));
@@ -402,17 +459,26 @@ $("reset").addEventListener("click", () => {
   state.offset = 0;
   $("order-search").value = "";
   refresh();
+  focusCountry();
 });
+
+$("selection-toggle").addEventListener("click", () => toggleSelectionPanel(!$("selection-dock").classList.contains("open")));
+for (const id of ["to-openings", "to-outcomes"]) $(id).addEventListener("click", () => toggleSelectionPanel(false));
+new IntersectionObserver(([entry]) => {
+  $("to-openings").setAttribute("aria-current", String(!entry.isIntersecting));
+  $("to-outcomes").setAttribute("aria-current", String(entry.isIntersecting));
+}, { rootMargin: "-50% 0px -50% 0px" }).observe(document.querySelector(".results"));
 
 async function start() {
   try {
     $("activity").textContent = "Loading the data snapshot.";
     dataset = await loadDataset();
+    $("sparse-share").textContent = `${100 * SPARSE_SHARE}%`;
     const { n_games: games, built_at: builtAt } = dataset.meta;
     $("data-note").textContent = `${number.format(games)} historical games · Snapshot ${builtAt.slice(0, 10)}`;
     loadScenario();
   } catch (error) {
-    showError(error);
+    showError(error, true);
     busy(false);
   }
 }

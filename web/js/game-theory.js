@@ -1,6 +1,6 @@
 // Two-country opening games whose payoffs are observed mean scores for each exact pair.
 // Payoffs are descriptive: the other five countries and player skill vary across cells.
-import { cohort } from "./dataset.js";
+import { cohort, orderKey } from "./dataset.js";
 
 const Z_95 = 1.959963984540054;
 const TIE = 1e-12;
@@ -21,12 +21,12 @@ function topOpenings(dataset, pair, side, options) {
     entry.sum += side === "a" ? game.scoreA : game.scoreB;
     stats.set(game[side], entry);
   }
-  let ranked = [...stats.values()].map((entry) => ({ ...entry, mean: entry.sum / entry.n, id: dataset.springCatalog[p][entry.index].id }));
+  let ranked = [...stats.values()].map((entry) => ({ ...entry, mean: entry.sum / entry.n, key: orderKey(dataset.springCatalog[p][entry.index].orders) }));
   if (options.rankBy === "mean_score") ranked = ranked.filter((entry) => entry.n >= options.minGames);
-  const byId = (x, y) => (x.id < y.id ? -1 : 1);
+  const byOrders = (x, y) => (x.key < y.key ? -1 : 1);
   const order = options.rankBy === "mean_score"
-    ? (x, y) => y.mean - x.mean || y.n - x.n || byId(x, y)
-    : (x, y) => y.n - x.n || byId(x, y);
+    ? (x, y) => y.mean - x.mean || y.n - x.n || byOrders(x, y)
+    : (x, y) => y.n - x.n || byOrders(x, y);
   return ranked.sort(order).slice(0, options.topK).map((entry) => entry.index);
 }
 
@@ -48,13 +48,13 @@ function payoffCells(subgame, rows, columns) {
   }));
 }
 
-// A unique best whose lead over the runner-up exceeds an approximate 95% noise band.
+// A unique best whose lead over every other opening exceeds an approximate 95% noise band.
+// Checking only the runner-up would miss a lower mean with a wider error.
 function clearlyBest(values, errors, best) {
   if (best.length !== 1 || values.length < 2) return false;
   const leader = best[0];
-  const runner = values.reduce((top, value, i) => (i !== leader && (top < 0 || value > values[top]) ? i : top), -1);
-  if (errors[leader] === null || errors[runner] === null) return false;
-  return values[leader] - values[runner] > Z_95 * Math.hypot(errors[leader], errors[runner]);
+  return errors.every((error) => error !== null)
+    && values.every((value, i) => i === leader || values[leader] - value > Z_95 * Math.hypot(errors[leader], errors[i]));
 }
 
 function markLine(line, side) {
@@ -75,6 +75,7 @@ function markBestResponses(cells) {
   const equilibria = [];
   cells.forEach((row, i) => row.forEach((cell, j) => {
     cell.nash = cell.best_for_a && cell.best_for_b;
+    cell.clear_nash = cell.clear_for_a && cell.clear_for_b;
     if (cell.nash) equilibria.push([i, j]);
   }));
   return equilibria;
@@ -104,7 +105,7 @@ function strategies(dataset, subgame, side, indexes, p) {
 export function matchup(dataset, state) {
   const [pa, pb] = [state.power_a, state.power_b].map((power) => dataset.powers.indexOf(power));
   if (pa < 0 || pb < 0 || pa === pb) throw new Error("Choose two different countries.");
-  const options = { pa, pb, topK: state.top_k, rankBy: state.rank_by, minGames: dataset.meta.min_games };
+  const options = { pa, pb, topK: state.top_k, rankBy: state.rank_by, minGames: dataset.minGames };
   const pair = pairGames(dataset, pa, pb, cohort(dataset, state.press_level, state.quality_group));
   const rowIds = topOpenings(dataset, pair, "a", options);
   const columnIds = topOpenings(dataset, pair, "b", options);
@@ -112,11 +113,12 @@ export function matchup(dataset, state) {
   const cells = payoffCells(subgame, rowIds, columnIds);
   const rows = strategies(dataset, subgame, "a", rowIds, pa);
   const columns = strategies(dataset, subgame, "b", columnIds, pb);
-  const complete = cells.length > 0 && cells[0].length > 0 && cells.every((row) => row.every((cell) => cell.n_games > 0));
+  const comparable = rows.length > 1 && columns.length > 1;
+  const complete = comparable && cells.every((row) => row.every((cell) => cell.n_games > 0));
   return {
-    build_id: dataset.meta.build_id, min_games: dataset.meta.min_games, powers: [state.power_a, state.power_b],
+    build_id: dataset.meta.build_id, min_games: dataset.minGames, powers: [state.power_a, state.power_b],
     top_k: state.top_k, rank_by: state.rank_by, pair_games: pair.length, covered_games: subgame.length,
-    rows, columns, cells, complete,
+    rows, columns, cells, comparable, complete,
     equilibria: complete ? markBestResponses(cells) : [],
     mix: complete ? historicalMix(cells, rows.map((r) => r.share), columns.map((c) => c.share)) : null,
   };

@@ -14,7 +14,7 @@ function placeholderTurns() {
 
 // games: [{centers: {power: n}, spring: {power: i}, year: {power: i}, press, tier, split, draw}]
 export function buildDataset(spec) {
-  const { games, spring = {}, turns = {}, year = {}, estimates = null, minGames = 2 } = spec;
+  const { games, spring = {}, turns = {}, year = {}, estimates = null } = spec;
   const orders = [...new Set([...Object.values(spring).flat(), ...Object.values(turns).flatMap(Object.values).flat()]
     .flatMap(([, texts]) => texts))].sort();
   const encode = (entries) => entries.map(([id, texts]) => [id, texts.map((text) => orders.indexOf(text))]);
@@ -33,7 +33,7 @@ export function buildDataset(spec) {
   let offset = 0;
   const yearOffsets = Object.fromEntries(POWERS.map((p, i) => [p, (offset += i ? years[i - 1].length : 0)]));
   const meta = {
-    build_id: "fixture", built_at: "2026-01-01T00:00:00Z", n_games: games.length, min_games: minGames, powers: POWERS,
+    build_id: "fixture", built_at: "2026-01-01T00:00:00Z", n_games: games.length, powers: POWERS,
     year_phases: PHASES, press_levels: ["no_press", "press_with_msgs", "public_press"], arrays, year_offsets: yearOffsets,
     bytes: buffer.byteLength, estimates,
   };
