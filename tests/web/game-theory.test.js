@@ -30,3 +30,10 @@ test("best replies, the pure equilibrium and gains against the historical mix", 
   const franceColumns = [p[0] * 0.25 + p[1] * 0.5, p[0] * 1 + p[1] * (2 / 3)];
   close(result.mix.b.gain, franceColumns[1] - (q[0] * franceColumns[0] + q[1] * franceColumns[1]));
 });
+
+test("one qualifying opening per country supports no best replies or equilibrium", () => {
+  const spring = { england: [[openingId(1), ["F LON - ENG"]]], france: [[openingId(3), ["F BRE - MAO"]]] };
+  const result = matchup(buildDataset({ games: [{ centers: { england: 18 } }], spring }),
+    { power_a: "england", power_b: "france", top_k: 2, press_level: "all", quality_group: "tier_1", rank_by: "mean_score" });
+  assert.deepEqual([result.comparable, result.complete, result.equilibria, result.mix], [false, false, [], null]);
+});

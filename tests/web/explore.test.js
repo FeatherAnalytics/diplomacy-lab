@@ -48,7 +48,15 @@ test("full-1901 turns constrain only the selected turn", () => {
   const fall = explore(dataset, state);
   assert.equal(fall.result.n_matches, 2);
   assert.deepEqual(fall.choices.items.map((item) => [item.phase_id, item.n_games]), [[turnId(3), 1], [turnId(4), 1]]);
-  assert.equal(fall.score_estimates.status, "incomplete_year");
+  assert.equal(explore(dataset, { ...state, phase_selections: {} }).score_estimates.status, "incomplete_year");
   const springTurn = explore(dataset, { ...state, browse_phase: "S1901M" });
   assert.deepEqual(springTurn.choices.items.map((item) => [item.phase_id, item.n_games]), [[turnId(1), 2], [turnId(2), 1]]);
+});
+
+test("search ignores spacing and hyphens, and a page past the end shows the last page", () => {
+  const dataset = buildDataset({ games, turns, year });
+  const search = (text) => explore(dataset, exploreState({ search: text })).choices.items.map((item) => item.phase_id);
+  for (const text of ["A PAR - BUR", "par-bur", "par bur", "- bur"]) assert.deepEqual(search(text), [turnId(1)], text);
+  const past = explore(dataset, exploreState({ offset: 144, limit: 1 })).choices;
+  assert.deepEqual([past.offset, past.items.length, past.total], [1, 1, 2]);
 });

@@ -22,7 +22,8 @@ test("estimates shrink exact means toward a baseline that excludes test games", 
   ];
   const estimates = { model_id: "fixture", models: { year1901: { tier_1: { strength: 2, fit_games: 3 } } } };
   const dataset = buildDataset({ games, turns, year, estimates });
-  const otherTurns = Object.fromEntries(PHASES.slice(1).map((phase, i) => [phase, turnId(91 + i)]));
+  // Spring retreats is left out: no game in the fixture has any, so it needs no selection.
+  const otherTurns = Object.fromEntries(PHASES.slice(2).map((phase, i) => [phase, turnId(92 + i)]));
   const result = explore(dataset, exploreState({ show_estimates: true, phase_selections: { france: otherTurns } }));
   assert.equal(result.score_estimates.status, "available");
   assert.ok(Math.abs(result.score_estimates.baseline_mean_sos - 1 / 3) < 1e-12);

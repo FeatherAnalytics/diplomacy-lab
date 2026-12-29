@@ -33,7 +33,7 @@ Decoding takes about 15 ms. An explorer query takes about 3 ms and a matchup abo
 | `web/js/explore.js` | Exact-match explorer queries over full 1901: turn selections, alternatives, baselines, sorting, search and paging |
 | `web/js/estimates.js` | Optional shrinkage estimates fitted from benchmark training + validation games |
 | `web/js/game-theory.js` | Matchup payoff tables, best replies, pure equilibria and historical-mix gains |
-| `web/js/scenario.js` | Shareable explorer URLs (contract version 3) |
+| `web/js/scenario.js` | Shareable explorer URLs (contract version 3) and matchup URLs |
 | `web/js/app.js`, `web/js/matchup.js` | Page rendering and controls |
 | `web/js/theme.js` | Light/dark theme, loaded before first paint |
 
@@ -41,7 +41,7 @@ Pages render with text nodes only. A `<meta>` content security policy allows onl
 
 ## Using the explorer
 
-The explorer always covers full 1901. Choose a communication setting and game quality (defaults: All press settings and Tier 1 only), browse a country's orders for any of the five turns (Spring movement, Spring retreats, Fall movement, Fall retreats, Winter adjustments), and select one to narrow the matching games. Add other countries or turns to require their orders in the same games. Selecting only the Spring movement turn answers the classic opening question. Unselected countries and turns may vary. "No recorded orders" matches an empty order set; it is not a wildcard.
+The explorer always covers full 1901. Choose a communication setting and game quality (defaults: All press settings and Tier 1 only), browse a country's orders for any turn (Spring movement, Fall movement, Fall retreats, Winter adjustments), and select one to narrow the matching games. Selecting it again clears it. A turn with no recorded orders anywhere in the dataset, which includes Spring retreats in this one, is hidden and never needs selecting; it still appears when an older link browses or selects it. Add other countries or turns to require their orders in the same games. Selecting only the Spring movement turn answers the classic opening question. Unselected countries and turns may vary. "No recorded orders" matches an empty order set; it is not a wildcard.
 
 Three game counts appear:
 
@@ -49,23 +49,27 @@ Three game counts appear:
 - **Matching games** — games satisfying every selection; these supply the outcomes table.
 - **Eligible games** — games satisfying every selection except the choice being browsed. Card frequency uses this denominator.
 
+A sample is **sparse** when it has less than 0.5% of the games in the whole dataset (`SPARSE_SHARE` in `dataset.js`), whatever the filters. The committed Markdown reports use the pipeline's own `min_games` threshold (200) instead.
+
+Search ignores case, spacing and hyphens: `par bur` and `PAR-BUR` both find `A PAR - BUR`.
+
 Outcomes are mutually exclusive: **Solo** (18+ centers), **In draw** (held centers in a game classified as a draw), **Survived** (held centers when another country soloed) and **Eliminated**. In each numeric column a solid neutral cell marks the best value and crimson the worst; Eliminated is lower-is-better.
 
 In a solo the winner scores 1 and everyone else 0. In a draw each country scores its final centers squared divided by the sum of squares. The baseline is the browsing country's game-weighted mean over eligible games, including the current choice. Differences are descriptive, not causal.
 
-Mean-score sorting puts choices with at least `min_games` (200) games first unless "Allow sparse samples at the top" is on.
+Mean-score sorting puts choices that are not sparse first unless "Allow sparse samples at the top" is on.
 
 ## Estimated scores
 
-"Show estimated scores (experimental)" is off by default. It blends a choice's exact mean with the country's average, `(score_sum + k × baseline) / (fitting_matches + k)`, fitted on the benchmark's training and validation games; held-out test games are never used. The strength `k` per window and quality filter comes from the benchmark results in `meta.json`. Supported contexts are All press settings and one country's complete 1901 history: select the other four turns and each card estimates the full year. See [benchmark methodology](SCORE_BENCHMARK.md).
+"Show estimated scores (experimental)" is off by default. It blends a choice's exact mean with the country's average, `(score_sum + k × baseline) / (fitting_matches + k)`, fitted on the benchmark's training and validation games; held-out test games are never used. The strength `k` per window and quality filter comes from the benchmark results in `meta.json`. Supported contexts are All press settings and one country's complete 1901 history: select the other turns shown and each card estimates the full year. See [benchmark methodology](SCORE_BENCHMARK.md).
 
 ## Matchups
 
-The Matchups page restricts to games where both chosen countries played one of their top 2–5 Spring openings, ranked by frequency or by mean score among openings with at least `min_games` games. Each cell's payoffs are both countries' mean scores. A best reply is a country's highest payoff against the other's opening; one within an approximate 95% noise band of the runner-up is marked △. A pure equilibrium is a cell where both openings are best replies. The historical-mix gain assumes the other country keeps choosing openings at their observed frequencies.
+The Matchups page restricts to games where both chosen countries played one of their top 2–5 Spring openings, ranked by frequency or by mean score among openings that are not sparse. Each cell's payoffs are both countries' mean scores. A best reply is a country's highest payoff against the other's opening; one within an approximate 95% noise band of the runner-up is marked △. A pure equilibrium is a cell where both openings are best replies; it is solid when both are clear of noise and has a dashed outline otherwise. Sparse cells use lighter numbers. Best replies need at least two openings per country. The historical-mix gain assumes the other country keeps choosing openings at their observed frequencies.
 
 ## Scenario URLs
 
-The explorer URL records every nondefault setting plus turn selections such as `france.S1901M=p1_…`. The query starts with `v=3`. Changing defaults or ID formats requires a new version, so saved links never silently change meaning. Unknown, repeated or invalid parameters show an error instead of dropping constraints. The matchup page keeps its settings in the URL as well.
+The explorer URL records every nondefault setting plus turn selections such as `france.S1901M=p1_…`. The query starts with `v=3`. Changing defaults or ID formats requires a new version, so saved links never silently change meaning. Unknown, repeated or invalid parameters show an error instead of dropping constraints; tracking parameters such as `utm_source` are ignored. A page past the end of the list shows the last page. The matchup page keeps its settings in the URL under the same rules, without a version.
 
 ## Verification
 

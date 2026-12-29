@@ -5,6 +5,8 @@ export const SOLO = 1;
 export const SURVIVED = 2;
 export const DRAW = 4;
 const SOLO_CENTERS = 18;
+// A share of the whole dataset, not of the filtered games: tiny cohorts would otherwise look well supported.
+export const SPARSE_SHARE = 0.005;
 const GZIP_MAGIC = [0x1f, 0x8b];
 
 export async function loadDataset(base = new URL("../data/", import.meta.url)) {
@@ -38,27 +40,25 @@ export function createDataset(meta, catalog, buffer) {
   const powers = meta.powers;
   const dataset = {
     meta, powers, phases: meta.year_phases, n: meta.n_games, width: powers.length, ...views,
-    orders: catalog.orders,
+    orders: catalog.orders, minGames: Math.ceil(SPARSE_SHARE * meta.n_games),
     yearOffsets: powers.map((power) => meta.year_offsets[power]),
   };
   Object.assign(dataset, decodeCatalog(dataset, catalog), outcomes(dataset));
+  dataset.emptyPhases = dataset.phases.filter((_, f) =>
+    dataset.turns.every((phases) => phases[f].every((turn) => !turn.orders.length)));
   return dataset;
 }
 
 function decodeCatalog(dataset, catalog) {
   const text = (indexes) => indexes.map((i) => dataset.orders[i]);
-  const springById = new Map();
   const turnById = new Map();
-  const spring = dataset.powers.map((power, p) => catalog.spring[power].map(([id, orders], index) => {
-    springById.set(id, { p, index });
-    return { id, orders: text(orders) };
-  }));
+  const spring = dataset.powers.map((power) => catalog.spring[power].map(([id, orders]) => ({ id, orders: text(orders) })));
   const turns = dataset.powers.map((power, p) => dataset.phases.map((phase, f) =>
     catalog.turns[power][phase].map(([id, orders], index) => {
       turnById.set(id, { p, phase: f, index });
       return { id, orders: text(orders) };
     })));
-  return { springCatalog: spring, turns, springById, turnById };
+  return { springCatalog: spring, turns, turnById };
 }
 
 // Mirrors game_outcomes: 18+ centers is a solo worth 1; otherwise centers² / Σ centers².
@@ -82,6 +82,9 @@ function outcomes({ n, width, centers, flags }) {
   }
   return { score, outcome };
 }
+
+// Turn and opening IDs differ, so ties break on order text to rank identically on both pages.
+export const orderKey = (orders) => orders.join("\n");
 
 export const pressCode = (dataset, g) => dataset.flags[g] & 3;
 export const tier = (dataset, g) => (dataset.flags[g] >> 2) & 3;

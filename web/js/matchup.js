@@ -1,13 +1,13 @@
-import { loadDataset } from "./dataset.js";
+import { SPARSE_SHARE, loadDataset } from "./dataset.js";
 import { matchup } from "./game-theory.js";
+import { MatchupUrl } from "./scenario.js";
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat("en-US");
 const title = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const code = (power) => power.slice(0, 3).toUpperCase();
-const defaults = { power_a: "england", power_b: "france", rank_by: "frequency", top_k: 3, press_level: "all", quality_group: "tier_1" };
 const controls = { "power-a": "power_a", "power-b": "power_b", "rank-by": "rank_by", "top-k": "top_k", press: "press_level", quality: "quality_group" };
-const state = { ...defaults };
+const state = { ...MatchupUrl.defaults };
 let dataset;
 
 function element(tag, text, className) {
@@ -17,24 +17,8 @@ function element(tag, text, className) {
   return node;
 }
 
-function readUrl(powers) {
-  const params = new URLSearchParams(location.search);
-  for (const field of Object.keys(defaults)) {
-    const value = params.get(field);
-    if (value === null) continue;
-    const options = [...$(Object.keys(controls).find((id) => controls[id] === field)).options].map((o) => o.value);
-    if (options.includes(value)) state[field] = field === "top_k" ? Number(value) : value;
-  }
-  if (!powers.includes(state.power_a) || !powers.includes(state.power_b) || state.power_a === state.power_b) {
-    state.power_a = defaults.power_a;
-    state.power_b = defaults.power_b;
-  }
-}
-
 function writeUrl() {
-  const params = new URLSearchParams();
-  for (const [field, value] of Object.entries(state)) if (value !== defaults[field]) params.set(field, value);
-  const target = location.pathname + (params.size ? `?${params}` : "");
+  const target = location.pathname + MatchupUrl.serialize(state);
   if (target !== location.pathname + location.search) history.replaceState(null, "", target);
 }
 
@@ -46,12 +30,14 @@ function orders(strategy) {
   return strategy.steps.flatMap((step) => step.orders);
 }
 
+function shareText(count, total) {
+  return `${percent(count, total)} · ${number.format(count)} ${count === 1 ? "game" : "games"}`;
+}
+
 function openingLabel(strategy, total) {
   const node = element("span", undefined, "matrix-opening");
   node.append(...orders(strategy).map((order) => element("span", order, "order")));
-  const share = element("span", `${percent(strategy.n_games, total)} of games`, "eyebrow share");
-  share.title = `${number.format(strategy.n_games)} of ${number.format(total)} games in this table`;
-  node.append(share);
+  node.append(element("span", shareText(strategy.n_games, total), "eyebrow share"));
   return node;
 }
 
@@ -69,13 +55,14 @@ function payoffLine(power, value, best, clear) {
 function renderCell(cell, data) {
   const [a, b] = data.powers;
   const td = element("td");
-  td.classList.toggle("nash", Boolean(cell.nash));
+  const sparse = cell.n_games < data.min_games;
+  td.classList.toggle("nash", Boolean(cell.nash && cell.clear_nash));
+  td.classList.toggle("nash-weak", Boolean(cell.nash && !cell.clear_nash));
+  td.classList.toggle("sparse", sparse);
   td.append(payoffLine(a, cell.mean_a, cell.best_for_a, cell.clear_for_a), payoffLine(b, cell.mean_b, cell.best_for_b, cell.clear_for_b));
-  const share = element("span", `${percent(cell.n_games, data.covered_games)} of games`, "eyebrow cell-games");
-  share.title = `${number.format(cell.n_games)} of ${number.format(data.covered_games)} games in this table`;
-  td.append(share);
-  if (cell.nash) td.append(element("span", "Equilibrium", "eyebrow cell-tag"));
-  else if (cell.n_games < data.min_games) td.append(element("span", cell.n_games ? "Sparse" : "No games", "eyebrow cell-tag"));
+  td.append(element("span", cell.n_games ? shareText(cell.n_games, data.covered_games) : "No games", "eyebrow cell-games"));
+  const notes = [cell.nash && (cell.clear_nash ? "Clear equilibrium." : "Equilibrium within noise."), sparse && "Sparse."].filter(Boolean);
+  if (notes.length) td.append(element("span", notes.join(" "), "sr-only"));
   return td;
 }
 
@@ -102,6 +89,13 @@ function renderMatrix(data) {
     return tr;
   }));
   $("matrix-size").textContent = `${data.rows.length} × ${data.columns.length}`;
+  $("matrix-section").hidden = !data.rows.length || !data.columns.length;
+  updateScrollCue();
+}
+
+function updateScrollCue() {
+  const scroller = $("matrix").parentElement;
+  $("scroll-cue").hidden = scroller.scrollWidth <= scroller.clientWidth;
 }
 
 function mixCard(power, opponent, mix, strategies) {
@@ -121,11 +115,14 @@ function renderSummary(data) {
   const [a, b] = data.powers;
   $("coverage").textContent = `${number.format(data.covered_games)} of ${number.format(data.pair_games)} filtered games `
     + `(${(100 * data.covered_games / data.pair_games).toFixed(1)}%) had both countries play one of these openings.`;
-  $("sparse-threshold").textContent = number.format(data.min_games);
-  $("score-threshold").textContent = number.format(data.min_games);
   const short = [[a, data.rows.length], [b, data.columns.length]].filter(([, n]) => n < data.top_k);
-  if (short.length) {
-    $("coverage").textContent += ` Only ${short.map(([power, n]) => `${n} ${title(power)}`).join(" and ")} opening${short.length === 1 && short[0][1] === 1 ? "" : "s"} met the ${number.format(data.min_games)}-game minimum.`;
+  if (data.comparable && short.length) {
+    $("coverage").textContent += ` Only ${short.map(([power, n]) => `${n} ${title(power)}`).join(" and ")} opening${short.length === 1 && short[0][1] === 1 ? "" : "s"} had enough games to rank.`;
+  }
+  if (!data.comparable) {
+    $("mix-cards").replaceChildren(element("p", `Not enough openings to compare. Best replies need at least two openings per country. Choose ${state.rank_by === "mean_score" ? "Most common openings or " : ""}broader filters.`, "empty"));
+    $("equilibria").replaceChildren();
+    return;
   }
   if (!data.complete) {
     $("mix-cards").replaceChildren(element("p", "At least one pair of openings was never played together under these filters, so best replies and equilibria are not computed. Choose fewer openings or broader filters.", "empty"));
@@ -133,7 +130,11 @@ function renderSummary(data) {
     return;
   }
   $("mix-cards").replaceChildren(mixCard(a, b, data.mix.a, data.rows), mixCard(b, a, data.mix.b, data.columns));
-  const items = data.equilibria.map(([i, j]) => element("li", `${title(a)}: ${orders(data.rows[i]).join(", ")} · ${title(b)}: ${orders(data.columns[j]).join(", ")}`));
+  const items = data.equilibria.map(([i, j]) => {
+    const cell = data.cells[i][j];
+    const notes = [!cell.clear_nash && "within noise", cell.n_games < data.min_games && "sparse"].filter(Boolean);
+    return element("li", `${title(a)}: ${orders(data.rows[i]).join(", ")} · ${title(b)}: ${orders(data.columns[j]).join(", ")}${notes.length ? ` (${notes.join(", ")})` : ""}`);
+  });
   $("equilibria").replaceChildren(element("p", items.length ? `Pure equilibria in this table: ${items.length}` : "No pure equilibrium in this table: at least one country always has a better reply.", "eyebrow"));
   if (items.length) {
     const list = element("ul");
@@ -145,6 +146,7 @@ function renderSummary(data) {
 function refresh() {
   writeUrl();
   $("error").hidden = true;
+  $("retry").hidden = false;
   try {
     const data = matchup(dataset, state);
     renderSummary(data);
@@ -173,6 +175,22 @@ function bindControls() {
   }
 }
 
+function loadUrl() {
+  try {
+    Object.assign(state, MatchupUrl.parse(location.search));
+  } catch (error) {
+    // Controls keep working from the defaults; changing one replaces the bad link.
+    bindControls();
+    $("error-message").textContent = error.message;
+    $("error").hidden = false;
+    $("retry").hidden = true;
+    $("coverage").textContent = "";
+    return;
+  }
+  bindControls();
+  refresh();
+}
+
 async function start() {
   try {
     $("activity").textContent = "Loading the data snapshot.";
@@ -182,15 +200,15 @@ async function start() {
     }
     const { n_games: games, built_at: builtAt } = dataset.meta;
     $("data-note").textContent = `${number.format(games)} historical games · Snapshot ${builtAt.slice(0, 10)}`;
-    readUrl(dataset.powers);
-    bindControls();
-    refresh();
+    $("sparse-share").textContent = `${100 * SPARSE_SHARE}%`;
+    loadUrl();
   } catch (error) {
     $("error-message").textContent = error.message;
     $("error").hidden = false;
   }
 }
 
+window.addEventListener("resize", updateScrollCue);
 $("matchup-filters").addEventListener("submit", (event) => event.preventDefault());
 $("retry").addEventListener("click", () => (dataset ? refresh() : start()));
 start();
