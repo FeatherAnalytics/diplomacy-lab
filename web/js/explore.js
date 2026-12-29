@@ -13,12 +13,21 @@ function constraints(dataset, state) {
   }));
 }
 
-function turnIndex(dataset, power, phase, id) {
+function findTurn(dataset, power, phase, id) {
   const entry = dataset.turnById.get(id);
-  if (!entry || dataset.powers[entry.p] !== power || dataset.phases[entry.phase] !== phase) {
-    throw new Error("A turn does not belong to its selected country and phase.");
-  }
+  return entry && dataset.powers[entry.p] === power && dataset.phases[entry.phase] === phase ? entry : null;
+}
+
+function turnIndex(dataset, power, phase, id) {
+  const entry = findTurn(dataset, power, phase, id);
+  if (!entry) throw new Error("A turn does not belong to its selected country and phase.");
   return [entry.phase, entry.index];
+}
+
+export function knownSelections(dataset, selections) {
+  return Object.fromEntries(Object.entries(selections)
+    .map(([power, turns]) => [power, Object.fromEntries(Object.entries(turns).filter(([phase, id]) => findTurn(dataset, power, phase, id)))])
+    .filter(([, turns]) => Object.keys(turns).length));
 }
 
 function matches(dataset, g, rules) {

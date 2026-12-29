@@ -65,7 +65,7 @@ Mean-score sorting puts choices that are not sparse first unless "Allow sparse s
 
 ## Matchups
 
-The Matchups page restricts to games where both chosen countries played one of their top 2–5 Spring openings, ranked by frequency or by mean score among openings that are not sparse. Each cell's payoffs are both countries' mean scores. A best reply is a country's highest payoff against the other's opening; one within an approximate 95% noise band of the runner-up is marked △. A pure equilibrium is a cell where both openings are best replies; it is solid when both are clear of noise and has a dashed outline otherwise. Sparse cells use lighter numbers. Best replies need at least two openings per country. The historical-mix gain assumes the other country keeps choosing openings at their observed frequencies.
+The Matchups page restricts to games where both chosen countries played one of their top 2–5 Spring openings, ranked by frequency or by mean score among openings that are not sparse. Each cell's payoffs are both countries' mean scores. A best reply is a country's highest payoff against the other's opening; one within an approximate 95% noise band of any other opening is marked △. A pure equilibrium is a cell where both openings are best replies; it is solid when both are clear of noise and has a dashed outline otherwise. Sparse cells use lighter numbers. Best replies need at least two openings per country. The historical-mix gain assumes the other country keeps choosing openings at their observed frequencies.
 
 ## Scenario URLs
 

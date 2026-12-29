@@ -46,7 +46,7 @@ function payoffLine(power, value, best, clear) {
   line.append(element("span", code(power), "eyebrow"), element("strong", value === null ? "—" : value.toFixed(3)));
   if (best) {
     const mark = element("span", clear ? "▲" : "△", "best-mark");
-    mark.title = clear ? `${title(power)}'s best reply` : `${title(power)}'s best reply, but within noise of the runner-up`;
+    mark.title = clear ? `${title(power)}'s best reply` : `${title(power)}'s best reply, but within noise of another opening`;
     line.append(mark);
   }
   return line;
@@ -119,13 +119,11 @@ function renderSummary(data) {
   if (data.comparable && short.length) {
     $("coverage").textContent += ` Only ${short.map(([power, n]) => `${n} ${title(power)}`).join(" and ")} opening${short.length === 1 && short[0][1] === 1 ? "" : "s"} had enough games to rank.`;
   }
-  if (!data.comparable) {
-    $("mix-cards").replaceChildren(element("p", `Not enough openings to compare. Best replies need at least two openings per country. Choose ${state.rank_by === "mean_score" ? "Most common openings or " : ""}broader filters.`, "empty"));
-    $("equilibria").replaceChildren();
-    return;
-  }
   if (!data.complete) {
-    $("mix-cards").replaceChildren(element("p", "At least one pair of openings was never played together under these filters, so best replies and equilibria are not computed. Choose fewer openings or broader filters.", "empty"));
+    const reason = data.comparable
+      ? "At least one pair of openings was never played together under these filters, so best replies and equilibria are not computed. Choose fewer openings or broader filters."
+      : `Not enough openings to compare. Best replies need at least two openings per country. Choose ${state.rank_by === "mean_score" ? "Most common openings or " : ""}broader filters.`;
+    $("mix-cards").replaceChildren(element("p", reason, "empty"));
     $("equilibria").replaceChildren();
     return;
   }
@@ -143,18 +141,22 @@ function renderSummary(data) {
   }
 }
 
+function showError(error, retryable = false) {
+  $("error-message").textContent = error.message;
+  $("retry").hidden = !retryable;
+  $("error").hidden = false;
+}
+
 function refresh() {
   writeUrl();
   $("error").hidden = true;
-  $("retry").hidden = false;
   try {
     const data = matchup(dataset, state);
     renderSummary(data);
     renderMatrix(data);
     $("activity").textContent = "Matchup updated.";
   } catch (error) {
-    $("error-message").textContent = error.message;
-    $("error").hidden = false;
+    showError(error);
   }
   $("matchup").setAttribute("aria-busy", "false");
 }
@@ -181,9 +183,7 @@ function loadUrl() {
   } catch (error) {
     // Controls keep working from the defaults; changing one replaces the bad link.
     bindControls();
-    $("error-message").textContent = error.message;
-    $("error").hidden = false;
-    $("retry").hidden = true;
+    showError(error);
     $("coverage").textContent = "";
     return;
   }
@@ -203,12 +203,11 @@ async function start() {
     $("sparse-share").textContent = `${100 * SPARSE_SHARE}%`;
     loadUrl();
   } catch (error) {
-    $("error-message").textContent = error.message;
-    $("error").hidden = false;
+    showError(error, true);
   }
 }
 
 window.addEventListener("resize", updateScrollCue);
 $("matchup-filters").addEventListener("submit", (event) => event.preventDefault());
-$("retry").addEventListener("click", () => (dataset ? refresh() : start()));
+$("retry").addEventListener("click", start);
 start();

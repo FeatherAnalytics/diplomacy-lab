@@ -37,3 +37,16 @@ test("one qualifying opening per country supports no best replies or equilibrium
     { power_a: "england", power_b: "france", top_k: 2, press_level: "all", quality_group: "tier_1", rank_by: "mean_score" });
   assert.deepEqual([result.comparable, result.complete, result.equilibria, result.mix], [false, false, [], null]);
 });
+
+test("a best reply is unclear when any other opening is within noise, not just the runner-up", () => {
+  const spring = {
+    england: [[openingId(1), ["F LON - ENG"]], [openingId(2), ["F LON - NTH"]], [openingId(5), ["F LON H"]]],
+    france: [[openingId(3), ["F BRE - MAO"]], [openingId(4), ["F BRE - ENG"]]],
+  };
+  // England solos out of games played: 60% leads a well-sampled 40% clearly, but not 33% of three games.
+  const games = [[0, 120, 200], [1, 80, 200], [2, 1, 3]].flatMap(([e, solos, n]) => [0, 1].flatMap((f) =>
+    Array.from({ length: n }, (_, i) => ({ spring: { england: e, france: f }, centers: i < solos ? { england: 18 } : { germany: 18 } }))));
+  const { cells } = matchup(buildDataset({ games, spring }),
+    { power_a: "england", power_b: "france", top_k: 3, press_level: "all", quality_group: "tier_1", rank_by: "frequency" });
+  assert.deepEqual([cells[0][0].best_for_a, cells[0][0].clear_for_a], [true, false]);
+});

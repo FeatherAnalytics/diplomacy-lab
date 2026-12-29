@@ -1,7 +1,7 @@
 // Hand-counted explorer queries.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { explore } from "../../web/js/explore.js";
+import { explore, knownSelections } from "../../web/js/explore.js";
 import { PHASES, buildDataset, exploreState, turnId } from "./fixture.js";
 
 const turn = (id, orders) => [turnId(id), orders];
@@ -36,6 +36,8 @@ test("selections intersect within games and alternatives keep other countries fi
 test("unknown or mismatched turns are rejected", () => {
   const dataset = buildDataset({ games, turns, year });
   assert.throws(() => explore(dataset, exploreState({ phase_selections: { france: { S1901M: turnId(3) } } })), /does not belong/);
+  const mixed = { france: { S1901M: turnId(1), F1901M: turnId(999) }, germany: { S1901M: turnId(1) } };
+  assert.deepEqual(knownSelections(dataset, mixed), { france: { S1901M: turnId(1) } });
 });
 
 test("full-1901 turns constrain only the selected turn", () => {

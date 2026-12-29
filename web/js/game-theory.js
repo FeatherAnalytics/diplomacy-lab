@@ -48,13 +48,13 @@ function payoffCells(subgame, rows, columns) {
   }));
 }
 
-// A unique best whose lead over the runner-up exceeds an approximate 95% noise band.
+// A unique best whose lead over every other opening exceeds an approximate 95% noise band.
+// Checking only the runner-up would miss a lower mean with a wider error.
 function clearlyBest(values, errors, best) {
   if (best.length !== 1 || values.length < 2) return false;
   const leader = best[0];
-  const runner = values.reduce((top, value, i) => (i !== leader && (top < 0 || value > values[top]) ? i : top), -1);
-  if (errors[leader] === null || errors[runner] === null) return false;
-  return values[leader] - values[runner] > Z_95 * Math.hypot(errors[leader], errors[runner]);
+  return errors.every((error) => error !== null)
+    && values.every((value, i) => i === leader || values[leader] - value > Z_95 * Math.hypot(errors[leader], errors[i]));
 }
 
 function markLine(line, side) {

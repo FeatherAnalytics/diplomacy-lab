@@ -1,5 +1,5 @@
 import { SPARSE_SHARE, loadDataset } from "./dataset.js";
-import { explore } from "./explore.js";
+import { explore, knownSelections } from "./explore.js";
 import { ScenarioUrl } from "./scenario.js";
 
 const $ = (id) => document.getElementById(id);
@@ -123,6 +123,11 @@ function keepFocus(render) {
   target?.focus({ preventScroll: true });
 }
 
+function focusCountry() {
+  $("browse-title").scrollIntoView({ block: "nearest" });
+  document.querySelector("#countries [aria-pressed=true]").focus({ preventScroll: true });
+}
+
 function toggleSelectionPanel(open) {
   $("selection-dock").classList.toggle("open", open);
   $("selection-toggle").setAttribute("aria-expanded", String(open));
@@ -132,8 +137,7 @@ function editSelection(item) {
   browse(item.power, item.phase);
   if (!$("selection-dock").classList.contains("open")) return;
   toggleSelectionPanel(false);
-  $("browse-title").scrollIntoView();
-  document.querySelector("#countries [aria-pressed=true]").focus({ preventScroll: true });
+  focusCountry();
 }
 
 function renderDock(data) {
@@ -148,12 +152,12 @@ function renderDock(data) {
 }
 
 function renderSelections(selected) {
-  const chips = selected.flatMap((item) => item.steps.map((step) => ({ power: item.power, phase: step.phase, steps: [step] })));
+  const chips = selected.flatMap((item) => item.steps.map((step) => ({ power: item.power, ...step })));
   $("constraints").replaceChildren(...chips.map((item) => {
     const wrapper = element("div", undefined, "constraint");
     const label = `${title(item.power)} · ${phaseNames[item.phase]}`;
     const edit = button(label, () => editSelection(item));
-    edit.append(element("span", item.steps[0].orders.join(", ") || "No recorded orders", "constraint-orders"));
+    edit.append(element("span", item.orders.join(", ") || "No recorded orders", "constraint-orders"));
     edit.dataset.focusKey = `edit:${item.power}.${item.phase}`;
     const remove = button("×", () => removeSelection(item), "remove-constraint");
     remove.setAttribute("aria-label", `Remove ${label} selection`);
@@ -174,7 +178,7 @@ function renderTurns() {
     const node = button(label, () => browse(state.browse_power, phase));
     node.dataset.focusKey = `turn:${phase}`;
     node.setAttribute("aria-pressed", String(phase === state.browse_phase));
-    node.dataset.constrained = String(Boolean(state.phase_selections[state.browse_power]?.[phase]));
+    node.dataset.constrained = String(phase in selected);
     return node;
   }));
 }
@@ -409,6 +413,8 @@ function refresh(historyMode = "push") {
       renderResults(data);
     } catch (error) {
       showError(error);
+      // Dropping only the unknown turns lets the controls work again.
+      state.phase_selections = knownSelections(dataset, state.phase_selections);
     } finally {
       busy(false);
     }
@@ -453,6 +459,7 @@ $("reset").addEventListener("click", () => {
   state.offset = 0;
   $("order-search").value = "";
   refresh();
+  focusCountry();
 });
 
 $("selection-toggle").addEventListener("click", () => toggleSelectionPanel(!$("selection-dock").classList.contains("open")));
